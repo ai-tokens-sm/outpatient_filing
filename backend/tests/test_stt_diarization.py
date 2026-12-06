@@ -513,7 +513,7 @@ async def test_pipeline_upload_seam_is_unchanged(monkeypatch) -> None:
     monkeypatch.setattr(STTService, "transcribe_upload", fake_transcribe_upload)
     monkeypatch.setattr(
         pipeline_service,
-        "build_aava_payload",
+        "build_soap_payload",
         lambda text: {
             "entities": [{"Text": "fever", "Category": "MEDICAL_CONDITION"}],
             "icd10": [],
@@ -523,7 +523,7 @@ async def test_pipeline_upload_seam_is_unchanged(monkeypatch) -> None:
     monkeypatch.setattr(
         pipeline_service,
         "generate_soap_note",
-        lambda entities, user_inputs=None, timeout=None, interval=None: {
+        lambda entities, user_inputs=None, timeout=None: {
             "execution_id": "exec-1",
             "status": "SUCCESS",
             "agent_name": "SOAP Agent",

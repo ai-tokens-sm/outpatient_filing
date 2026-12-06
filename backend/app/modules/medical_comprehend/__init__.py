@@ -5,7 +5,7 @@ a hardcoded sample conversation.
 """
 
 from app.modules.medical_comprehend.app import (
-    build_aava_payload,
+    build_soap_payload,
     detect_entities,
     infer_icd10,
     infer_rx_norm,
@@ -13,7 +13,7 @@ from app.modules.medical_comprehend.app import (
 )
 
 __all__ = [
-    "build_aava_payload",
+    "build_soap_payload",
     "detect_entities",
     "infer_icd10",
     "infer_rx_norm",

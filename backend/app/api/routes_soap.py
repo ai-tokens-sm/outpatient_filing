@@ -44,7 +44,7 @@ def generate_soap(body: SoapGenerateRequest) -> SoapGenerateResponse:
 
 @router.post("/create", response_model=SoapJobResponse, status_code=202)
 def create_soap(body: SoapCreateRequest) -> SoapJobResponse:
-    """Start transcript → Comprehend → Aava as a background job."""
+    """Start transcript → Comprehend → OpenAI as a background job."""
     request_id_ctx.set(str(uuid.uuid4())[:8])
     try:
         job = soap_jobs.submit_create(

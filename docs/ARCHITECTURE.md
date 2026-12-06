@@ -36,7 +36,7 @@ flowchart LR
     objectStore[(MinIO / S3 object storage)]
     audioScratch[(Local temp audio scratch)]
     aws[AWS Comprehend Medical]
-    aava[Aava SOAP agent]
+    openai[OpenAI API via LangChain]
     models[(Whisper + SpeechBrain models)]
   end
 
@@ -70,14 +70,14 @@ flowchart LR
 
   soapRoutes --> soapJobs
   soapJobs --> aws
-  soapJobs --> aava
+  soapJobs --> openai
   soapJobs --> soapStore
   soapStore --> postgres
 
   pipelineRoutes --> pipeline
   pipeline --> sttService
   pipeline --> aws
-  pipeline --> aava
+  pipeline --> openai
   pipeline --> soapStore
 ```
 
@@ -96,7 +96,7 @@ sequenceDiagram
   participant Store as MinIO/S3
   participant Speech as Whisper/SpeechBrain
   participant AWS as Comprehend Medical
-  participant Aava as Aava SOAP Agent
+  participant OpenAI as OpenAI via LangChain
 
   Clinician->>UI: Sign in
   UI->>Auth: login(provider_id, password, role)
@@ -126,8 +126,8 @@ sequenceDiagram
   par Background SOAP job
     API->>AWS: Extract clinical entities
     AWS-->>API: Entities and category counts
-    API->>Aava: Generate SOAP markdown
-    Aava-->>API: SOAP markdown
+    API->>OpenAI: Generate SOAP markdown
+    OpenAI-->>API: SOAP markdown
     API->>DB: Persist note, sections, conversation text
   and UI polling
     UI->>SOAP: getSoapJob(soap_job_id)
@@ -185,7 +185,7 @@ flowchart TD
 - Vite proxies `/api` to the backend during dev.
 - Login is normally database-backed through the `users` table.
 - The current local frontend includes a demo fallback for `DR-SMITH` / `Smith#2026` when the backend cannot be reached.
-- SOAP generation depends on AWS credentials and `AAVA_JWT_TOKEN`.
+- SOAP generation depends on AWS credentials and `OPENAI_API_KEY`.
 - STT can run locally with Whisper/SpeechBrain or proxy to the standalone `sst_v1` service in remote mode.
 - Persisted encounter audio and transcript artifacts can be stored in MinIO through the S3-compatible object storage adapter by setting `OBJECT_STORAGE_PROVIDER=minio`.
 - The local STT engine still uses temporary local files for ffmpeg, Whisper, and SpeechBrain, then uploads durable artifacts to object storage.

@@ -6,6 +6,14 @@
 
 Related API contracts: `backend/docs/STT_DIARIZATION_API.md` (capture), `docs/SOAP_CREATE_API.md` (SOAP create). Recording-screen wiring: Appendix D. SOAP create wiring: Appendix E.
 
+**SOAP provider migration (2026-12-06):** All current SOAP routes use OpenAI
+through LangChain (`generate_soap/llm_call.py`). The former Aava submit/poll
+client and settings have been removed. Current configuration, error behavior,
+and dependency paths are documented in [SOAP Create API](SOAP_CREATE_API.md)
+and [backend README](../backend/README.md#soap-dependencies). Older Aava protocol,
+timeout, cost, and wiring descriptions below record the previous implementation
+and are superseded by this migration and those current contracts.
+
 ---
 
 # PART A — PRODUCT & BUSINESS
@@ -42,7 +50,7 @@ Current codebase state:
 
 - Frontend (`frontend/`) is a clickable DocConnect prototype. Login is wired to the backend auth API. The **Live Encounter** screen (`/?screen=recording`) is wired to in-process diarization: upload a file or record from the microphone, then render speaker-labelled bubbles with per-turn playback and inline edit. **Generate Note** starts `POST /api/v1/soap/create`; the generation screen polls the job; review renders the returned S/O/A/P sections. Schedule patients still use mock clinical data.
 - Speech-to-text runs **in the unified backend** (`STT_ENGINE_MODE=local`): SpeechBrain diarization + Faster-Whisper transcription, with local job storage under `backend/data/audio/`. `STT_ENGINE_MODE=remote` can still proxy to an external STT HTTP service at `STT_BASE_URL`.
-- SOAP generation lives in `backend/app/modules/medical_comprehend` + `generate_soap`: Amazon Comprehend Medical → Aava agent 54818 → parsed S/O/A/P persisted to Postgres. UI path is the pollable `POST /api/v1/soap/create` job.
+- SOAP generation lives in `backend/app/modules/medical_comprehend` + `generate_soap`: Amazon Comprehend Medical → LangChain ChatOpenAI → validated S/O/A/P persisted to Postgres. UI path is the pollable `POST /api/v1/soap/create` job.
 - Unified FastAPI backend (`backend/`) exposes `/api/v1/auth`, `/api/v1/stt/*` (transcribe, diarize, jobs, audio), comprehend, SOAP, and pipeline.
 
 ## 3.5 Owner
@@ -1159,9 +1167,9 @@ Ownership: clinician can only access encounters for their clinic/service. Tenant
 | `MAX_AUDIO_DURATION_SECONDS` | Duration cap | `3600` |
 | `DEFAULT_STT_ENGINE` | Remote engine name | `whisper` |
 | `AWS_DEFAULT_REGION` | Comprehend region | `us-east-1` |
-| `AAVA_AGENT_ID` | SOAP agent | `54818` |
-| `AAVA_POLL_INTERVAL_SECONDS` | Poll | `10` |
-| `AAVA_POLL_TIMEOUT_SECONDS` | Poll timeout | `600` |
+| `OPENAI_MODEL` | SOAP model | `gpt-4o-mini` |
+| `OPENAI_TIMEOUT_SECONDS` | SOAP request timeout | `60` |
+| `OPENAI_MAX_TOKENS` | SOAP completion token limit | `2048` |
 | `MAX_TRANSCRIPT_CHARS` | Input cap | `20000` |
 
 ## 30.2 Secrets
@@ -1172,10 +1180,9 @@ Ownership: clinician can only access encounters for their clinic/service. Tenant
 | `DATABASE_URL` | `database/.env` | Auth login fails |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | `.env` / secret manager | 503 on comprehend |
 | `AWS_SESSION_TOKEN` | Optional | Ignored |
-| `AAVA_JWT_TOKEN` | `.env` / secret manager | 503 on SOAP |
-| `OPENAI_API_KEY` | Remote STT only | OpenAI engine unavailable |
+| `OPENAI_API_KEY` | Root `.env` / secret manager | 503 on SOAP; also used by optional remote OpenAI STT |
 
-Never commit `.env`. Rotate AWS keys and Aava JWT on a defined interval. Do not put secret values in this document.
+Never commit `.env`. Rotate AWS and OpenAI keys on a defined interval. Do not put secret values in this document.
 
 Pydantic loads `outpatient-system/.env` into Settings. That does not export AWS keys into `os.environ`. Comprehend must receive them on `boto3.client(...)` (Appendix E.5, Decision 12). `DATABASE_URL` comes from `database/.env` (IPv4 pooler). `POSTGRES_URL` in the project `.env` is unused by the backend.
 
@@ -1581,17 +1588,17 @@ New dependencies should be reviewed for CVEs, maintenance, and PHI data-flow (bo
 **Autonomy:** Automatic, no tools.  
 **Failure:** 502; SOAP is not started.
 
-### Documentation Agent (Aava `54818`)
+### Documentation Model (OpenAI through LangChain)
 
 **Role:** Create the initial SOAP draft.  
-**Can:** Analyze uploaded entity JSON and return markdown SOAP.  
+**Can:** Analyze entity JSON and return markdown SOAP.
 **Cannot:** Approve, prescribe, or call EHR.  
-**Input:** `entities.txt` plus `{{input1}}` inline JSON.  
+**Input:** JSON containing encounter source data and optional `user_inputs` context.
 **Output:** SOAP markdown (`docs/fixtures/soap_note.md` shape).  
 **Autonomy:** Autonomous generation; human approval required before publication.  
-**Guardrails:** Prompt lives on Aava; backend only transports entities.  
-**Escalation:** Non-success status → HTTP 502, clinician retries.  
-**Timeout:** 600s poll default.  
+**Guardrails:** Versioned `SYSTEM_PROMPT` in `generate_soap/llm_call.py`; preserve negation and uncertainty, use only documented facts, and reject missing/empty SOAP sections.
+**Escalation:** API failure or invalid output → HTTP 502 (or failed async job), clinician retries.
+**Timeout:** 60s request default, no automatic retries.
 **Communication:** No other agents; sequential after Comprehend.
 
 ---
@@ -1607,11 +1614,11 @@ New dependencies should be reviewed for CVEs, maintenance, and PHI data-flow (bo
 | OpenAI Whisper | API | Optional STT | Remote / sst_v1 only |
 | Faster-Whisper (sst_v1) | CTranslate2 | Optional remote STT | Extra install on sst_v1 |
 | Amazon Comprehend Medical | `DetectEntitiesV2` | NER | Region-configurable |
-| Aava agent | ID `54818` | SOAP | Model version is controlled on Aava; do not change production agent without recording it here |
+| OpenAI | `OPENAI_MODEL`, default `gpt-4o-mini` | SOAP | Invoked through LangChain `ChatOpenAI`; model name returned as `agent_name` |
 
-Temperature / max tokens for Aava are not exposed to this repo. Retry: poll until terminal status; no automatic resubmit. Fallback STT: none automatic; caller may choose `engine`. Fallback SOAP: none; fail closed.
+SOAP token limit is `OPENAI_MAX_TOKENS` (default 2048); temperature uses the model default. Each generation makes one request with no automatic retries. Fallback STT: none automatic; caller may choose `engine`. Fallback SOAP: none; fail closed.
 
-Data-processing: transcript and entities leave the instance toward AWS and Aava. Restrict regions by contract.
+Data-processing: transcript goes to AWS; the extracted entity and code payload goes to OpenAI. Restrict regions by contract.
 
 ---
 
@@ -1621,13 +1628,14 @@ Data-processing: transcript and entities leave the instance toward AWS and Aava.
 
 ## 41.1 System Prompt
 
-The SOAP prompt is **not stored in this repository**. It is the Aava agent configuration for ID `54818`. Observed output format is `# MEDICAL SOAP NOTE` with S / O / A / P headings, patient block, meds, red flags, and follow-up.
-
-Until the prompt is exported, treat Aava as the system of record for wording.
+The SOAP prompt is stored in `backend/app/modules/generate_soap/llm_call.py`
+as `SYSTEM_PROMPT`. It requires `# MEDICAL SOAP NOTE` and explicit S/O/A/P
+headings, supported facts only, preserved negation and uncertainty, and
+`Not documented` for missing information. Plans must come from the source.
 
 ## 41.2 Tool Instructions
 
-The agent receives a file upload only. This backend must not grant EHR write tools to the agent.
+The model receives system and human messages with JSON source data. No tools or EHR write capabilities are supplied.
 
 ## 41.3 Output Format
 
@@ -1645,7 +1653,7 @@ Gold sample: dengue/Gaia conversation → `docs/fixtures/entities.json` → `doc
 
 ## 41.5 Prompt Version
 
-`aava-agent-54818` (external). Internal wrapper: `generate_soap/agent_call.py` v1.
+`generate_soap/llm_call.py::SYSTEM_PROMPT` (versioned with the application).
 
 ## 41.6 Prompt Change History
 
@@ -1653,6 +1661,7 @@ Gold sample: dengue/Gaia conversation → `docs/fixtures/entities.json` → `doc
 |---|---|---|
 | Pre-2026-08-21 | Scripted Aava call with `Files` + `{{input1}}` | Produces sample SOAP |
 | 2026-08-21 | Wrapped as backend module | Same protocol |
+| 2026-12-06 | Replaced Aava with OpenAI through LangChain | Local prompt and required SOAP-section validation |
 
 ---
 

@@ -1,4 +1,4 @@
-"""Split Aava SOAP markdown into Subjective / Objective / Assessment / Plan."""
+"""Split SOAP markdown into Subjective / Objective / Assessment / Plan."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import re
 
 SECTION_ORDER = ("subjective", "objective", "assessment", "plan")
 
-# Aava gold sample uses "## S – SUBJECTIVE". Also accept hashes-off labels,
+# The legacy gold sample uses "## S – SUBJECTIVE". Also accept hashes-off labels,
 # ASCII hyphens, em-dashes, and a bare section name.
 _HEADING = re.compile(
     r"^#{0,3}\s*"
@@ -58,6 +58,15 @@ def parse_soap_markdown(markdown: str) -> dict[str, str]:
             f"{preamble}\n\n{subjective}".strip() if subjective else preamble
         )
     return sections
+
+
+def has_complete_soap_sections(markdown: str) -> bool:
+    """Require all four explicit headings and nonempty bodies for new drafts.
+
+    Keep the permissive parser available for reading legacy notes.
+    """
+    headings = {match.group(2).lower() for match in _HEADING.finditer(markdown)}
+    return headings == set(SECTION_ORDER) and all(parse_soap_markdown(markdown).values())
 
 
 def sections_as_list(sections: dict[str, str]) -> list[dict[str, str]]:

@@ -50,7 +50,7 @@ def test_soap_requires_entities() -> None:
 def test_soap_generate(monkeypatch) -> None:
     from app.services import pipeline as pipeline_service
 
-    def fake_generate(entities, user_inputs=None, timeout=None, interval=None):
+    def fake_generate(entities, user_inputs=None, timeout=None):
         assert entities
         return {
             "execution_id": "exec-1",
@@ -78,7 +78,7 @@ def test_pipeline_from_text(monkeypatch) -> None:
 
     monkeypatch.setattr(
         pipeline_service,
-        "build_aava_payload",
+        "build_soap_payload",
         lambda text: {
             "entities": [{"Text": "fever", "Category": "MEDICAL_CONDITION"}],
             "icd10": [
@@ -95,7 +95,7 @@ def test_pipeline_from_text(monkeypatch) -> None:
     monkeypatch.setattr(
         pipeline_service,
         "generate_soap_note",
-        lambda entities, user_inputs=None, timeout=None, interval=None: captured.update(
+        lambda entities, user_inputs=None, timeout=None: captured.update(
             payload=entities
         )
         or {
@@ -327,7 +327,7 @@ def test_comprehend_client_passes_settings_credentials(monkeypatch) -> None:
     assert "aws_session_token" not in captured["kwargs"]
 
 
-def test_build_aava_payload_includes_codes_with_confidence(monkeypatch) -> None:
+def test_build_soap_payload_includes_codes_with_confidence(monkeypatch) -> None:
     from app.modules.medical_comprehend import app as comprehend
 
     monkeypatch.setattr(
@@ -371,7 +371,7 @@ def test_build_aava_payload_includes_codes_with_confidence(monkeypatch) -> None:
         },
     )
 
-    payload = comprehend.build_aava_payload("Patient took aspirin for fever.")
+    payload = comprehend.build_soap_payload("Patient took aspirin for fever.")
     assert payload["entities"][0]["Text"] == "fever"
     assert payload["icd10"][0]["code"] == "R50.9"
     assert payload["icd10"][0]["confidence"] == 0.7

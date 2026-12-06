@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -76,12 +76,10 @@ class Settings(BaseSettings):
     AWS_DEFAULT_REGION: str = "us-east-1"
     AWS_SESSION_TOKEN: str | None = None
 
-    AAVA_JWT_TOKEN: str | None = None
-    AAVA_EXECUTE_ENDPOINT: str = "https://int-ai.aava.ai/agents/execute/agent-executions"
-    AAVA_HISTORY_ENDPOINT: str = "https://int-ai.aava.ai/agents/execute/history/execution"
-    AAVA_AGENT_ID: str = "54818"
-    AAVA_POLL_INTERVAL_SECONDS: int = Field(default=10, ge=1, le=60)
-    AAVA_POLL_TIMEOUT_SECONDS: int = Field(default=600, ge=10, le=3600)
+    OPENAI_API_KEY: SecretStr | None = None
+    OPENAI_MODEL: str = "gpt-4o-mini"
+    OPENAI_TIMEOUT_SECONDS: int = Field(default=60, ge=1, le=600)
+    OPENAI_MAX_TOKENS: int = Field(default=2048, ge=1, le=16384)
 
     MAX_TRANSCRIPT_CHARS: int = Field(default=20_000, ge=100, le=200_000)
     MAX_AUDIO_SIZE_MB: int = Field(default=50, ge=1, le=500)
@@ -130,8 +128,8 @@ class Settings(BaseSettings):
         return bool(self.AWS_ACCESS_KEY_ID and self.AWS_SECRET_ACCESS_KEY)
 
     @property
-    def aava_configured(self) -> bool:
-        return bool(self.AAVA_JWT_TOKEN)
+    def openai_configured(self) -> bool:
+        return bool(self.OPENAI_API_KEY and self.OPENAI_API_KEY.get_secret_value().strip())
 
 
 settings = Settings()

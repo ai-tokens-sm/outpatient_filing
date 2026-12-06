@@ -10,7 +10,7 @@ The pipeline is three modules:
    (SpeechBrain + Whisper, in-process). See
    [`docs/STT_DIARIZATION_API.md`](docs/STT_DIARIZATION_API.md).
 2. **medical_comprehend** — extract clinical entities
-3. **generate_soap** — call the Aava documentation agent
+3. **generate_soap** — call OpenAI through LangChain and validate SOAP sections
 
 SOAP create (transcript → entities → note) is documented in
 [`../docs/SOAP_CREATE_API.md`](../docs/SOAP_CREATE_API.md).
@@ -75,7 +75,7 @@ in remote mode.
 | `POST` | `/api/v1/comprehend/entities` | Transcript → Comprehend Medical entities |
 | `POST` | `/api/v1/comprehend/icd10` | Transcript → InferICD10CM entities and ICD-10-CM codes |
 | `POST` | `/api/v1/comprehend/rxnorm` | Transcript → InferRxNorm entities and RxNorm concept IDs |
-| `POST` | `/api/v1/soap/create` | Transcript → Comprehend → Aava job (`202`) |
+| `POST` | `/api/v1/soap/create` | Transcript → Comprehend → OpenAI job (`202`) |
 | `GET` | `/api/v1/soap/jobs/{soap_job_id}` | Poll SOAP job status |
 | `GET` | `/api/v1/soap/notes/{soap_note_id}` | Persisted SOAP note |
 | `GET` | `/api/v1/soap/encounters/{encounter_id}` | Current SOAP note for an encounter |
@@ -83,6 +83,21 @@ in remote mode.
 | `POST` | `/api/v1/pipeline` | Audio or transcript → entities + SOAP |
 
 ## Tests
+
+Direct OpenAI generation is available as
+`app.modules.generate_soap.llm_call.generate_soap_note` using LangChain's
+`ChatOpenAI`. All SOAP and pipeline routes use this implementation. Set `OPENAI_API_KEY` in
+the repository root `.env`; optionally set `OPENAI_MODEL` (default
+`gpt-4o-mini`), `OPENAI_TIMEOUT_SECONDS`, and `OPENAI_MAX_TOKENS`. As with other
+settings, process environment overrides `.env`, and `backend/.env` overrides
+the root `.env`; avoid a blank duplicate key in `backend/.env`.
+
+Run a live API smoke test from `backend/` (uses synthetic encounter data,
+incurs API usage, and prints response ID, model, token counts, and section names):
+
+```bash
+uv run python -m app.modules.generate_soap
+```
 
 ```bash
 uv run pytest -q -m "not real_model"   # fast, no model weights needed
@@ -92,3 +107,28 @@ uv run pytest -q -m real_model         # real SpeechBrain + Whisper end to end
 `real_model` tests load real weights and run against audio under
 `tests/fixtures/diar_testset/`; they skip themselves when the fixtures, ffmpeg,
 or the `stt` extra are missing.
+
+## SOAP dependencies
+
+```text
+Frontend createSoap()
+  → routes_soap.create_soap() → soap_jobs.submit_create() → run_job()
+  → build_soap_payload() → AWS Comprehend (entities + ICD-10 + RxNorm)
+  → llm_call.generate_soap_note() → LangChain ChatOpenAI → OpenAI API
+  → parse_soap_markdown() → soap_store.persist_soap_note() → Postgres
+
+/soap/generate → pipeline.create_soap() → same LLM call
+/pipeline[/upload] → optional transcription → run_from_transcript()
+  → build_soap_payload() → create_soap() → same LLM call
+
+Root .env → Settings → OPENAI_API_KEY / OPENAI_MODEL / timeout / token limit
+langchain-openai → langchain-core + openai SDK → HTTPS to OpenAI
+```
+
+The frontend continues polling the backend SOAP job every two seconds; the
+backend makes one OpenAI request without provider polling or automatic retries.
+New drafts must contain all four explicit SOAP headings and nonempty section
+bodies. `execution_id` is the OpenAI completion ID and `agent_name` is the model
+name. `/ready` reports `openai_configured` (presence of a nonblank key, without a
+live API call). The async job persists notes as `needs_physician_review`;
+synchronous generation retains its existing in-memory storage behavior.

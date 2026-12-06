@@ -24,8 +24,8 @@ labelled transcript
         ▼
 POST /api/v1/soap/create  →  job (202, status=queued)
         │
-        ├─ extracting  →  Comprehend Medical DetectEntitiesV2
-        ├─ generating  →  Aava agent 54818 (upload entities, poll)
+        ├─ extracting  →  Comprehend DetectEntitiesV2 + InferICD10CM + InferRxNorm
+        ├─ generating  →  LangChain ChatOpenAI (one OpenAI API request)
         ├─ parse       →  S / O / A / P sections
         └─ persist     →  soap_notes + soap_note_sections
                 │
@@ -54,9 +54,9 @@ note via `encounter_id`.
 |---|---|---|
 | `queued` | Accepted, worker not started | Transcribing done; Extracting pending |
 | `extracting` | Comprehend Medical running | Extracting active |
-| `generating` | Aava submitted / polling | Extracting done; Generating active |
+| `generating` | OpenAI request running | Extracting done; Generating active |
 | `done` | Markdown parsed and DB written | All steps done; enable **Review Draft Note** |
-| `failed` | Comprehend, Aava, parse, or DB error | Error + Retry; transcript kept |
+| `failed` | Comprehend, OpenAI, validation, parse, or DB error | Error + Retry; transcript kept |
 
 Each job also carries `steps[]` with `id` ∈ `transcribing` | `extracting` |
 `generating` and `status` ∈ `queued` | `active` | `done` | `failed`.
@@ -81,7 +81,7 @@ Start SOAP generation from a labelled transcript. Returns immediately.
 | `encounter_id` | UUID string | no | seeded Marcus encounter | Postgres `encounters.id`. Omitted → `uuid5(6ba7b810-9dad-11d1-80b4-00c04fd430c8, "outpatient-frontend-seed\|encounter:marcus-2026-08-19")` = `9809b5b7-07fc-5582-b567-f6cc8abc89e1`. |
 | `job_id` | string | no | — | STT job the transcript came from (audit only). |
 | `language` | string | no | — | BCP-47 hint; not sent to Comprehend. |
-| `user_inputs` | object | no | `{}` | Extra Aava `userInputs` placeholders. |
+| `user_inputs` | object | no | `{}` | Additional source context, supplied as data rather than system instructions. |
 
 **Response `202`**
 
@@ -105,7 +105,7 @@ Start SOAP generation from a labelled transcript. Returns immediately.
 ```
 
 **Errors:** `400` empty or too-long transcript, or malformed `encounter_id`;
-`404` unknown `encounter_id`; `503` AWS, Aava, or `DATABASE_URL` not configured.
+`404` unknown `encounter_id`; `503` AWS, OpenAI, or `DATABASE_URL` not configured.
 
 ---
 
@@ -128,7 +128,7 @@ Polled by the generation screen (every ~2 seconds).
   ],
   "entity_count": 42,
   "category_counts": { "MEDICAL_CONDITION": 12 },
-  "execution_id": "aava-execution-id",
+  "execution_id": "chatcmpl-example",
   "soap_note": {
     "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
     "status": "needs_physician_review",
@@ -194,7 +194,7 @@ Does not write `soap_note_sections`. Prefer `/soap/create` for the UI path.
 | `steps` | array | Three pipeline steps for the generation screen. |
 | `entity_count` | int or null | Comprehend entity total, once extracting finishes. |
 | `category_counts` | object | Counts keyed by Comprehend `Category`. |
-| `execution_id` | string or null | Aava `agentExecutionId`. |
+| `execution_id` | string or null | OpenAI completion ID, set after successful generation and persistence. |
 | `soap_note` | object or null | Parsed draft; see below. |
 | `error` | object or null | `{ code, detail }` when `status=failed`. |
 
@@ -204,13 +204,15 @@ Does not write `soap_note_sections`. Prefer `/soap/create` for the UI path.
 |---|---|---|
 | `id` | UUID string | `soap_notes.id`. |
 | `status` | string | `needs_physician_review` on create/regenerate. |
-| `soap_markdown` | string | Raw Aava markdown (reconstructed from sections when loaded from DB). |
+| `soap_markdown` | string | OpenAI markdown (reconstructed from sections when loaded from DB). |
 | `sections` | array | Always four items: `subjective`, `objective`, `assessment`, `plan`. |
 
 Section headings recognised (case-insensitive): `## S – SUBJECTIVE`,
 `## SUBJECTIVE`, `S - SUBJECTIVE`, and the O/A/P counterparts. Text before
-the first heading is prepended to Subjective. Missing headings yield an
-empty `ai_generated_text`.
+the first heading is prepended to Subjective when parsing legacy notes. New
+OpenAI drafts must contain all four explicit headings with nonempty bodies;
+missing source information is represented as `Not documented`. Empty,
+truncated, or malformed model output fails the job before persistence.
 
 Regenerating a note for an encounter **replaces** the four sections, sets
 `status=needs_physician_review`, and clears `approved_at`.
@@ -223,9 +225,9 @@ Regenerating a note for an encounter **replaces** the four sections, sets
 |---|---|
 | 400 | Empty/whitespace transcript; over `MAX_TRANSCRIPT_CHARS`; `encounter_id` is not a UUID. |
 | 404 | Unknown `encounter_id`, `soap_job_id`, `soap_note_id`, or encounter with no note. |
-| 502 | Comprehend or Aava returned a failure (surfaced on the **job**, not the create response). |
-| 503 | Missing AWS keys, `AAVA_JWT_TOKEN`, or `DATABASE_URL`. |
-| 504 | Aava poll exceeded `AAVA_POLL_TIMEOUT_SECONDS` (job `failed`). |
+| 502 | Comprehend or OpenAI failed, or SOAP output was invalid (surfaced on the **job**, not the create response). |
+| 503 | Missing AWS keys, `OPENAI_API_KEY`, or `DATABASE_URL`. |
+| 504 | OpenAI request exceeded `OPENAI_TIMEOUT_SECONDS` (job `failed`). |
 
 Failed jobs use `error.code`: `validation_failed`, `not_found`,
 `configuration_error`, `upstream_unavailable`, `upstream_timeout`,
@@ -239,14 +241,19 @@ Failed jobs use `error.code`: `validation_failed`, `not_found`,
 |---|---|---|
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Comprehend Medical | required for create |
 | `AWS_DEFAULT_REGION` | Comprehend region | `us-east-1` |
-| `AAVA_JWT_TOKEN` | Aava bearer token | required for create |
-| `AAVA_EXECUTE_ENDPOINT` | Submit URL | `https://int-ai.aava.ai/agents/execute/agent-executions` |
-| `AAVA_HISTORY_ENDPOINT` | Poll URL | `https://int-ai.aava.ai/agents/execute/history/execution` |
-| `AAVA_AGENT_ID` | SOAP agent | `54818` |
-| `AAVA_POLL_INTERVAL_SECONDS` | Poll interval | `10` |
-| `AAVA_POLL_TIMEOUT_SECONDS` | Poll timeout | `600` |
+| `OPENAI_API_KEY` | OpenAI API credential | required for SOAP generation |
+| `OPENAI_MODEL` | OpenAI model | `gpt-4o-mini` |
+| `OPENAI_TIMEOUT_SECONDS` | Request timeout; no automatic retries | `60` |
+| `OPENAI_MAX_TOKENS` | Completion token limit | `2048` |
 | `MAX_TRANSCRIPT_CHARS` | Input cap | `20000` |
 | `DATABASE_URL` | Postgres for `soap_notes` | required for create |
 
 Gold sample: dengue/Gaia conversation → `docs/fixtures/entities.json` →
 `docs/fixtures/soap_note.md`.
+
+Settings read the root `.env`, `database/.env`, then `backend/.env` (later files
+override earlier ones); process environment overrides these files. The SOAP
+prompt is versioned in `backend/app/modules/generate_soap/llm_call.py`.
+The browser polls backend jobs; OpenAI is called once per generation with no
+remote execution polling. `agent_name` in synchronous responses identifies the
+OpenAI model. `/api/v1/ready` reports `openai_configured` without contacting OpenAI.

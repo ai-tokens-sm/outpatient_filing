@@ -1,4 +1,4 @@
-"""In-memory SOAP create jobs: transcript → Comprehend → Aava → Postgres."""
+"""In-memory SOAP create jobs: transcript → Comprehend → OpenAI → Postgres."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ from uuid import uuid4
 from app.core.config import settings
 from app.core.errors import ConfigurationError, NotFound, ValidationFailed
 from app.core.logging import get_logger
-from app.modules.generate_soap.agent_call import generate_soap_note
+from app.modules.generate_soap.llm_call import generate_soap_note
 from app.modules.generate_soap.parse import parse_soap_markdown, sections_as_list
-from app.modules.medical_comprehend.app import build_aava_payload, summarize_entities
+from app.modules.medical_comprehend.app import build_soap_payload, summarize_entities
 from app.schemas.api import (
     SoapJobError,
     SoapJobResponse,
@@ -62,9 +62,9 @@ def require_soap_dependencies() -> None:
             "AWS credentials are not set. Add AWS_ACCESS_KEY_ID and "
             "AWS_SECRET_ACCESS_KEY to the backend .env file."
         )
-    if not settings.aava_configured:
+    if not settings.openai_configured:
         raise ConfigurationError(
-            "AAVA_JWT_TOKEN is not set. Add it to the backend .env file."
+            "OPENAI_API_KEY is not set. Add it to the root .env file."
         )
 
 
@@ -133,7 +133,7 @@ def run_job(job_id: str) -> None:
 
     _set_status(job, "extracting")
     try:
-        payload = build_aava_payload(job.transcript)
+        payload = build_soap_payload(job.transcript)
         entities = payload.get("entities") or []
         with _lock:
             job.entity_count = len(entities)
@@ -156,7 +156,7 @@ def run_job(job_id: str) -> None:
             job.soap_note_id = note.id
             job.status = "done"
         logger.info("soap_job_completed", soap_job_id=job.id, soap_note_id=note.id)
-    except Exception as exc:  # noqa: BLE001 — Aava/parse/DB failure becomes job.failed
+    except Exception as exc:  # noqa: BLE001 — LLM/parse/DB failure becomes job.failed
         _fail(job, exc, "generating")
 
 

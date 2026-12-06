@@ -43,7 +43,7 @@ def _stub_create(monkeypatch, markdown: str = _MINI_NOTE) -> None:
     monkeypatch.setattr(soap_jobs, "enqueue", soap_jobs.run_job)
     monkeypatch.setattr(
         soap_jobs,
-        "build_aava_payload",
+        "build_soap_payload",
         lambda text: {
             "entities": [{"Text": "fever", "Category": "MEDICAL_CONDITION"}],
             "icd10": [
@@ -63,7 +63,7 @@ def _stub_create(monkeypatch, markdown: str = _MINI_NOTE) -> None:
     monkeypatch.setattr(
         soap_jobs,
         "generate_soap_note",
-        lambda entities, user_inputs=None, timeout=None, interval=None: {
+        lambda entities, user_inputs=None, timeout=None: {
             "execution_id": "exec-create",
             "status": "SUCCESS",
             "agent_name": "SOAP Agent",
@@ -166,11 +166,11 @@ def test_soap_create_job_completes(monkeypatch) -> None:
     assert polled.json()["soap_note_id"] == "00000000-0000-0000-0000-000000000001"
 
 
-def test_soap_create_sends_icd10_and_rxnorm_to_aava(monkeypatch) -> None:
+def test_soap_create_sends_icd10_and_rxnorm_to_llm(monkeypatch) -> None:
     captured: dict = {}
     _stub_create(monkeypatch)
 
-    def fake_generate(payload, user_inputs=None, timeout=None, interval=None):
+    def fake_generate(payload, user_inputs=None, timeout=None):
         captured["payload"] = payload
         return {
             "execution_id": "exec-codes",
@@ -204,7 +204,7 @@ def test_soap_create_failed_job(monkeypatch) -> None:
     def boom(_text: str):
         raise ValidationFailed("Transcript text is empty.")
 
-    monkeypatch.setattr(soap_jobs, "build_aava_payload", boom)
+    monkeypatch.setattr(soap_jobs, "build_soap_payload", boom)
     response = client.post(
         "/api/v1/soap/create",
         json={"transcript": "Doctor: Hello.\nPatient: Hi."},

@@ -7,9 +7,9 @@ from typing import Any
 from app.core.errors import ValidationFailed
 from app.core.logging import get_logger
 from app.models import store
-from app.modules.generate_soap.agent_call import generate_soap_note
+from app.modules.generate_soap.llm_call import generate_soap_note
 from app.modules.medical_comprehend.app import (
-    build_aava_payload,
+    build_soap_payload,
     detect_entities,
     summarize_entities,
 )
@@ -106,7 +106,7 @@ def run_from_transcript(
 ) -> PipelineResponse:
     transcript = save_transcript(text, encounter_id=encounter_id, language=language, source=source)
     record = store.get_or_create(encounter_id, source=source)
-    payload = build_aava_payload(transcript.text)
+    payload = build_soap_payload(transcript.text)
     record.entities = payload.get("entities") or []
     soap = create_soap(payload, encounter_id=record.id, user_inputs=user_inputs)
     logger.info("pipeline_completed", encounter_id=record.id, entity_count=len(record.entities))

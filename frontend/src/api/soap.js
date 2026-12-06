@@ -53,7 +53,7 @@ async function request(path, { method = 'GET', body, signal } = {}) {
   return payload;
 }
 
-/** Start transcript → Comprehend → Aava. Returns 202 job payload. */
+/** Start transcript → Comprehend → OpenAI. Returns 202 job payload. */
 export async function createSoap({ transcript, encounterId, jobId, language, signal } = {}) {
   return request('/api/v1/soap/create', {
     method: 'POST',

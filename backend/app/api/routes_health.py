@@ -43,6 +43,6 @@ async def ready() -> dict:
         # Only meaningful in remote mode; kept for backwards compatibility.
         "stt_base_url": settings.STT_BASE_URL,
         "aws_configured": settings.aws_configured,
-        "aava_configured": settings.aava_configured,
+        "openai_configured": settings.openai_configured,
         "modules": ["stt", "diarization", "medical_comprehend", "generate_soap"],
     }

@@ -3,8 +3,8 @@
 This module calls ``comprehendmedical.detect_entities_v2`` on transcript text
 so it can sit between STT and SOAP generation. ``infer_icd10`` wraps
 ``comprehendmedical.infer_icd10_cm``; ``infer_rx_norm`` wraps
-``comprehendmedical.infer_rx_norm``. ``build_aava_payload`` combines those
-results into the JSON uploaded to the SOAP agent.
+``comprehendmedical.infer_rx_norm``. ``build_soap_payload`` combines those
+results into the JSON sent to the SOAP model.
 """
 
 from __future__ import annotations
@@ -211,7 +211,7 @@ def _codes_with_confidence(
     return rows
 
 
-def build_aava_payload(text: str) -> dict[str, Any]:
+def build_soap_payload(text: str) -> dict[str, Any]:
     """DetectEntitiesV2 plus InferICD10CM / InferRxNorm codes for the SOAP agent."""
     cleaned = _validated_text(text)
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -227,7 +227,7 @@ def build_aava_payload(text: str) -> dict[str, Any]:
         "rxnorm": _codes_with_confidence(rxnorm.get("Entities") or [], "RxNormConcepts"),
     }
     logger.info(
-        "comprehend_aava_payload_built",
+        "comprehend_soap_payload_built",
         entity_count=len(entities),
         icd10_count=len(payload["icd10"]),
         rxnorm_count=len(payload["rxnorm"]),
